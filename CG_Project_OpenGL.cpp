@@ -21,6 +21,7 @@ float basketSpeed = 0.04f;  // Basket speed per key press
 
 int score = 0;
 bool paused = false;
+int lives = 3;              // number of tries
 
 // Convert screen coordinates to world coordinates in range [-1,1]
 inline float clamp(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
@@ -99,10 +100,15 @@ void update() {
         }
     }
 
-    // If ball goes below screen -> miss, reset without score change
+    // If ball goes below screen -> miss
     if (ballY < -1.2f) {
         resetBall();
         score = 0; // reset score on miss
+        lives--;   // lose a life
+        if (lives <= 0) {
+            // Game over: exit or could display a message
+            exit(0);
+        }
         // Optionally slow down after miss (commented out)
         // ballSpeed = fmaxf(ballSpeed * 0.95f, 0.003f);
     }
@@ -118,7 +124,7 @@ void display() {
     // HUD
     glColor3f(1,1,1);
     char buf[64];
-    std::snprintf(buf, sizeof(buf), "Score: %d  Speed: %.3f", score, ballSpeed);
+    std::snprintf(buf, sizeof(buf), "Score: %d  Speed: %.3f  Lives: %d", score, ballSpeed, lives);
     drawText(-0.95f, 0.9f, buf);
     if (paused) drawText(-0.1f, 0.0f, "Paused");
 
