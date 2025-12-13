@@ -2,238 +2,180 @@
 #include <GL/gl.h>
 #include <GL/glut.h>
 #include <cmath>
+#include <cstdio>
 
-// Traffic light states
-enum LightState { RED = 0, YELLOW = 1, GREEN = 2 };
+// Window size
+const int WINDOW_WIDTH = 800;
+const int WINDOW_HEIGHT = 600;
 
-static LightState currentState = RED;
-static bool autoMode = true; // auto cycle by default
-static int windowWidth = 600;
-static int windowHeight = 600;
+// Game state
+float ballX = 0.0f;         // Ball horizontal position (in world coords)
+float ballY = 1.0f;         // Ball vertical position (top -> bottom)
+float ballRadius = 0.05f;   // Ball radius
+float ballSpeed = 0.010f;   // Ball speed per frame 
 
-// Button bounds (in normalized device coords or screen?) We'll use screen pixel coords for simplicity
-struct Rect { int x, y, w, h; };
-static Rect button = { 220, 20, 160, 40 }; // bottom center "Next" button
+float basketX = 0.0f;       // Basket horizontal position (center)
+float basketWidth = 0.25f;  // Basket width
+float basketHeight = 0.05f; // Basket height
+float basketSpeed = 0.04f;  // Basket speed per key press
 
-void drawCircle(float cx, float cy, float r, int num_segments)
-{
+int score = 0;
+bool paused = false;
+
+// Convert screen coordinates to world coordinates in range [-1,1]
+inline float clamp(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+void drawText(float x, float y, const char* str) {
+    glRasterPos2f(x, y);
+    for (const char* p = str; *p; ++p) {
+        glutBitmapCharacter(GLUT_BITMAP_HELVETICA_18, *p);
+    }
+}
+
+void resetBall() {
+    ballX = (float)((rand() % 200) - 100) / 100.0f; // random between [-1,1]
+    ballY = 1.0f + ballRadius; // start slightly above top
+}
+
+void init() {
+    glClearColor(0.1f, 0.1f, 0.15f, 1.0f);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    gluOrtho2D(-1.0, 1.0, -1.0, 1.0);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    resetBall();
+}
+
+void drawBall() {
+    glColor3f(1.0f, 0.6f, 0.0f);
     glBegin(GL_TRIANGLE_FAN);
-    glVertex2f(cx, cy);
-    for (int i = 0; i <= num_segments; ++i)
-    {
-        float theta = 2.0f * 3.1415926f * (float)i / (float)num_segments;
-        float x = r * cosf(theta);
-        float y = r * sinf(theta);
-        glVertex2f(cx + x, cy + y);
+    glVertex2f(ballX, ballY);
+    const int segments = 32;
+    for (int i = 0; i <= segments; ++i) {
+        float ang = (2.0f * 3.1415926f * i) / segments;
+        float cx = ballX + cosf(ang) * ballRadius;
+        float cy = ballY + sinf(ang) * ballRadius;
+        glVertex2f(cx, cy);
     }
     glEnd();
 }
 
-void setColorForState(LightState state, LightState self)
-{
-    if (state == self)
-    {
-        // active light: bright color
-        switch (self)
-        {
-        case RED: glColor3f(1.0f, 0.0f, 0.0f); break;
-        case YELLOW: glColor3f(1.0f, 1.0f, 0.0f); break;
-        case GREEN: glColor3f(0.0f, 0.8f, 0.0f); break;
+void drawBasket() {
+    glColor3f(0.2f, 0.7f, 1.0f);
+    float left = basketX - basketWidth * 0.5f;
+    float right = basketX + basketWidth * 0.5f;
+    float bottom = -1.0f + basketHeight; // slightly above bottom edge
+    float top = bottom + basketHeight;
+    glBegin(GL_QUADS);
+    glVertex2f(left, bottom);
+    glVertex2f(right, bottom);
+    glVertex2f(right, top);
+    glVertex2f(left, top);
+    glEnd();
+}
+
+void update() {
+    if (paused) return;
+
+    ballY -= ballSpeed; // move ball down
+
+    // Basket boundaries
+    basketX = clamp(basketX, -1.0f + basketWidth * 0.5f, 1.0f - basketWidth * 0.5f);
+
+    // Collision: when ball reaches basket Y range and X within basket width
+    float basketTop = (-1.0f + basketHeight) + basketHeight;
+    float basketBottom = (-1.0f + basketHeight);
+
+    // If ball reaches basket area
+    if (ballY - ballRadius <= basketTop && ballY + ballRadius >= basketBottom) {
+        float left = basketX - basketWidth * 0.5f;
+        float right = basketX + basketWidth * 0.5f;
+        if (ballX >= left && ballX <= right) {
+            // Caught
+            score++;
+            ballSpeed *= 1.10f; // increase speed by 10% each catch
+            resetBall();
         }
     }
-    else
-    {
-        // inactive light: dim gray
-        glColor3f(0.2f, 0.2f, 0.2f);
+
+    // If ball goes below screen -> miss, reset without score change
+    if (ballY < -1.2f) {
+        resetBall();
+        score = 0; // reset score on miss
+        // Optionally slow down after miss (commented out)
+        // ballSpeed = fmaxf(ballSpeed * 0.95f, 0.003f);
     }
 }
 
-void drawButton()
-{
-    // Switch to orthographic pixel coordinates to draw UI button
-    glMatrixMode(GL_PROJECTION);
-    glPushMatrix();
-    glLoadIdentity();
-    gluOrtho2D(0, windowWidth, 0, windowHeight);
-
-    glMatrixMode(GL_MODELVIEW);
-    glPushMatrix();
-    glLoadIdentity();
-
-    // Button background
-    glColor3f(0.2f, 0.2f, 0.2f);
-    glBegin(GL_QUADS);
-    glVertex2i(button.x, button.y);
-    glVertex2i(button.x + button.w, button.y);
-    glVertex2i(button.x + button.w, button.y + button.h);
-    glVertex2i(button.x, button.y + button.h);
-    glEnd();
-
-    // Button border
-    glColor3f(0.8f, 0.8f, 0.8f);
-    glBegin(GL_LINE_LOOP);
-    glVertex2i(button.x, button.y);
-    glVertex2i(button.x + button.w, button.y);
-    glVertex2i(button.x + button.w, button.y + button.h);
-    glVertex2i(button.x, button.y + button.h);
-    glEnd();
-
-    // Button text
-    const char* label = "Next";
-    int textX = button.x + 20;
-    int textY = button.y + button.h / 2 - 4;
-    glColor3f(1.0f, 1.0f, 1.0f);
-    glRasterPos2i(textX, textY);
-    for (const char* c = label; *c; ++c)
-        glutBitmapCharacter(GLUT_BITMAP_HELVETICA_18, *c);
-
-    // Restore matrices
-    glPopMatrix();
-    glMatrixMode(GL_PROJECTION);
-    glPopMatrix();
-    glMatrixMode(GL_MODELVIEW);
-}
-
-void display()
-{
+void display() {
     glClear(GL_COLOR_BUFFER_BIT);
-
-    // Background
-    glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
-
-    // Draw traffic light housing
-    glColor3f(0.1f, 0.1f, 0.1f);
-    glBegin(GL_QUADS);
-    glVertex2f(-0.3f, -0.8f);
-    glVertex2f(0.3f, -0.8f);
-    glVertex2f(0.3f, 0.8f);
-    glVertex2f(-0.3f, 0.8f);
-    glEnd();
-
-    // Positions for the three lights (in NDC)
-    float r = 0.2f; // circle radius
-    float cx = 0.0f;
-    float redY = 0.5f;
-    float yellowY = 0.0f;
-    float greenY = -0.5f;
-
-    // Red light
-    setColorForState(currentState, RED);
-    drawCircle(cx, redY, r, 64);
-    // Yellow light
-    setColorForState(currentState, YELLOW);
-    drawCircle(cx, yellowY, r, 64);
-    // Green light
-    setColorForState(currentState, GREEN);
-    drawCircle(cx, greenY, r, 64);
-
-    // Draw info text in pixel coords
-    glMatrixMode(GL_PROJECTION);
-    glPushMatrix();
-    glLoadIdentity();
-    gluOrtho2D(0, windowWidth, 0, windowHeight);
-    glMatrixMode(GL_MODELVIEW);
-    glPushMatrix();
     glLoadIdentity();
 
-    glColor3f(1.0f, 1.0f, 1.0f);
-    const char* modeText = autoMode ? "Mode: Auto (click Next to step manually)" : "Mode: Manual";
-    glRasterPos2i(10, windowHeight - 24);
-    for (const char* c = modeText; *c; ++c)
-        glutBitmapCharacter(GLUT_BITMAP_HELVETICA_18, *c);
+    drawBall();
+    drawBasket();
 
-    glPopMatrix();
-    glMatrixMode(GL_PROJECTION);
-    glPopMatrix();
-    glMatrixMode(GL_MODELVIEW);
-
-    // Draw manual button
-    drawButton();
+    // HUD
+    glColor3f(1,1,1);
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "Score: %d  Speed: %.3f", score, ballSpeed);
+    drawText(-0.95f, 0.9f, buf);
+    if (paused) drawText(-0.1f, 0.0f, "Paused");
 
     glutSwapBuffers();
 }
 
-void advanceState()
-{
-    switch (currentState)
-    {
-    case RED: currentState = GREEN; break; // typical sequence can be RED -> GREEN
-    case GREEN: currentState = YELLOW; break;
-    case YELLOW: currentState = RED; break;
+void timer(int value) {
+    update();
+    glutPostRedisplay();
+    glutTimerFunc(16, timer, 0); // ~60 FPS
+}
+
+void specialKeys(int key, int x, int y) {
+    switch (key) {
+        case GLUT_KEY_LEFT:
+            basketX -= basketSpeed;
+            break;
+        case GLUT_KEY_RIGHT:
+            basketX += basketSpeed;
+            break;
+        default:
+            break;
     }
 }
 
-void timerFunc(int value)
-{
-    if (autoMode)
-    {
-        advanceState();
-        glutPostRedisplay();
+void keyboard(unsigned char key, int x, int y) {
+    switch (key) {
+        case 'a': case 'A':
+            basketX -= basketSpeed;
+            break;
+        case 'd': case 'D':
+            basketX += basketSpeed;
+            break;
+        case 'p': case 'P':
+            paused = !paused;
+            break;
+        case 27: // ESC
+            exit(0);
+            break;
+        default:
+            break;
     }
-    // Reschedule timer every 2 seconds
-    glutTimerFunc(2000, timerFunc, 0);
-}
-
-void mouseFunc(int buttonCode, int state, int x, int y)
-{
-    if (buttonCode == GLUT_LEFT_BUTTON && state == GLUT_DOWN)
-    {
-        // GLUT y is from top? In freeglut, y=0 at top-left. Convert to bottom-origin pixel coords used in ortho.
-        int yBottomOrigin = windowHeight - y;
-        if (x >= button.x && x <= button.x + button.w && yBottomOrigin >= button.y && yBottomOrigin <= button.y + button.h)
-        {
-            // Clicking button: advance once and switch to manual mode
-            autoMode = false;
-            advanceState();
-            glutPostRedisplay();
-        }
-    }
-}
-
-void keyboardFunc(unsigned char key, int x, int y)
-{
-    switch (key)
-    {
-    case 'a': // toggle auto mode
-    case 'A': autoMode = !autoMode; glutPostRedisplay(); break;
-    case 'n': // next state manually
-    case 'N': autoMode = false; advanceState(); glutPostRedisplay(); break;
-    case 27: // ESC
-        exit(0);
-        break;
-    }
-}
-
-void reshape(int w, int h)
-{
-    windowWidth = w;
-    windowHeight = h;
-    glViewport(0, 0, w, h);
-
-    glMatrixMode(GL_PROJECTION);
-    glLoadIdentity();
-    // Keep default for NDC drawing; we'll set ortho when needed
-    glMatrixMode(GL_MODELVIEW);
-    glLoadIdentity();
 }
 
 int main(int argc, char** argv)
 {
     glutInit(&argc, argv);
-    glutInitDisplayMode(GLUT_RGBA | GLUT_DOUBLE);
-    glutInitWindowSize(windowWidth, windowHeight);
-    glutCreateWindow("OpenGL Traffic Light");
+    glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB);
+    glutInitWindowSize(WINDOW_WIDTH, WINDOW_HEIGHT);
+    glutCreateWindow("Catch the Ball");
 
-    // Set a dark background
-    glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
+    init();
 
     glutDisplayFunc(display);
-    glutReshapeFunc(reshape);
-    glutMouseFunc(mouseFunc);
-    glutKeyboardFunc(keyboardFunc);
-
-    // Start timer for auto mode
-    glutTimerFunc(2000, timerFunc, 0);
+    glutSpecialFunc(specialKeys);
+    glutKeyboardFunc(keyboard);
+    glutTimerFunc(0, timer, 0);
 
     glutMainLoop();
     return 0;

@@ -3,5 +3,5 @@
     <Platform Name="x64" />
     <Platform Name="x86" />
   </Configurations>
-  <Project Path="CG_Project_OpenGL.vcxproj" />
+  <Project Path="CG_Project_OpenGL.vcxproj" Id="7e2a3a72-7e56-45ff-80f7-a727d05eb528" />
 </Solution>
